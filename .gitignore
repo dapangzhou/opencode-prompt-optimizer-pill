@@ -1,0 +1,10 @@
+node_modules/
+state.json
+state.*.json
+*.log
+*.log.1
+*.bak-*
+*.tmp
+.DS_Store
+Thumbs.db
+last-error.log
