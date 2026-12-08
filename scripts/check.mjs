@@ -14,7 +14,13 @@ function read(relative) {
   return fs.readFileSync(path.join(ROOT, relative), "utf8");
 }
 
-for (const file of ["index.js", "gui-experimental.cjs", "lib/optimize.mjs", "lib/security.mjs"]) {
+for (const file of [
+  "index.js",
+  "gui-experimental.cjs",
+  "lib/history.mjs",
+  "lib/optimize.mjs",
+  "lib/security.mjs",
+]) {
   const result = spawnSync(process.execPath, ["--check", path.join(ROOT, file)], {
     encoding: "utf8",
   });

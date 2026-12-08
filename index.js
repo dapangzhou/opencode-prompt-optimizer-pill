@@ -7,6 +7,12 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
 import { isAllowedOrigin, isClientAuthorized, isTrustedAppOrigin } from "./lib/security.mjs";
+import {
+  MAX_HISTORY,
+  deleteHistoryAt,
+  mergeHistory,
+  normalizeHistoryItem,
+} from "./lib/history.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_VERSION = 3;
@@ -15,7 +21,6 @@ const DIR = process.env.PROMPT_OPTIMIZER_PILL_HOME || HERE;
 const OPTIMIZE =
   process.env.PROMPT_OPTIMIZER_OPTIMIZE || path.join(HERE, "lib", "optimize.mjs");
 const STATE = path.join(DIR, "state.json");
-const MAX_HISTORY = 30;
 const MAX_UNDO_PER_SESSION = 10;
 const MAX_UNDO_TOTAL = 50;
 const MAX_BODY = 2_000_000;
@@ -112,18 +117,26 @@ function readState() {
         : "balanced",
       preview: typeof parsed.preview === "boolean" ? parsed.preview : true,
       sendPreview: typeof parsed.sendPreview === "boolean" ? parsed.sendPreview : true,
+      lang: ["zh", "en"].includes(parsed.lang) ? parsed.lang : "zh",
       history: Array.isArray(parsed.history)
         ? parsed.history
-            .filter(
-              (item) =>
-                item && typeof item.original === "string" && typeof item.optimized === "string"
-            )
+            .map(normalizeHistoryItem)
+            .filter(Boolean)
+            .sort((a, b) => b.at - a.at)
             .slice(0, MAX_HISTORY)
         : [],
       undo: cleanUndo(parsed.undo),
     };
   } catch {
-    return { extra: "", quality: "balanced", preview: true, sendPreview: true, history: [], undo: [] };
+    return {
+      extra: "",
+      quality: "balanced",
+      preview: true,
+      sendPreview: true,
+      lang: "zh",
+      history: [],
+      undo: [],
+    };
   }
 }
 
@@ -470,6 +483,7 @@ async function startBridge() {
         if (["concise", "balanced", "detailed"].includes(body.quality)) state.quality = body.quality;
         if (typeof body.preview === "boolean") state.preview = body.preview;
         if (typeof body.sendPreview === "boolean") state.sendPreview = body.sendPreview;
+        if (["zh", "en"].includes(body.lang)) state.lang = body.lang;
         writeState(state);
         sendJson(res, 200, state);
         return;
@@ -527,6 +541,32 @@ async function startBridge() {
           : [];
         writeState(state);
         sendJson(res, 200, { undo: state.undo });
+        return;
+      }
+
+      if (url.pathname === "/history/delete" && req.method === "POST") {
+        const body = await readJson(req);
+        if (typeof body.at !== "number" || !Number.isFinite(body.at)) {
+          sendJson(res, 400, { error: "at is required" });
+          return;
+        }
+        const state = readState();
+        state.history = deleteHistoryAt(state.history, body.at);
+        writeState(state);
+        sendJson(res, 200, { history: state.history });
+        return;
+      }
+
+      if (url.pathname === "/history/import" && req.method === "POST") {
+        const body = await readJson(req);
+        if (!Array.isArray(body.items)) {
+          sendJson(res, 400, { error: "items must be an array" });
+          return;
+        }
+        const state = readState();
+        state.history = mergeHistory(state.history, body.items);
+        writeState(state);
+        sendJson(res, 200, { history: state.history });
         return;
       }
 
