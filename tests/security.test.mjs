@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isAllowedOrigin, isClientAuthorized } from "../lib/security.mjs";
+import { isAllowedOrigin, isClientAuthorized, isTrustedAppOrigin } from "../lib/security.mjs";
 
 test("isAllowedOrigin allows absent, app-scheme, and loopback origins", () => {
   const allowed = [
@@ -48,6 +48,14 @@ test("isAllowedOrigin rejects remote, lookalike, and malformed origins", () => {
   for (const origin of rejected) {
     assert.equal(isAllowedOrigin(origin), false, `expected rejected: ${String(origin)}`);
   }
+});
+
+test("isTrustedAppOrigin only accepts the desktop renderer", () => {
+  assert.equal(isTrustedAppOrigin("oc://renderer"), true);
+  assert.equal(isTrustedAppOrigin("oc-preview://renderer"), true);
+  assert.equal(isTrustedAppOrigin("oc://other"), false);
+  assert.equal(isTrustedAppOrigin("https://evil.example"), false);
+  assert.equal(isTrustedAppOrigin(undefined), false);
 });
 
 test("isClientAuthorized requires the exact client marker", () => {

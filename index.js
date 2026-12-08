@@ -6,7 +6,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
-import { isAllowedOrigin, isClientAuthorized } from "./lib/security.mjs";
+import { isAllowedOrigin, isClientAuthorized, isTrustedAppOrigin } from "./lib/security.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_VERSION = 3;
@@ -386,7 +386,7 @@ async function startBridge() {
         sendJson(res, 403, { error: "origin not allowed" });
         return;
       }
-      if (!isClientAuthorized(req.headers)) {
+      if (!isClientAuthorized(req.headers) && !isTrustedAppOrigin(req.headers.origin)) {
         sendJson(res, 401, { error: "missing or invalid client header" });
         return;
       }
