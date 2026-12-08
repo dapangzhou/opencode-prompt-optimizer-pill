@@ -15,15 +15,29 @@ function clean(text) {
   return String(text || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
 }
 
+function firstLine(text) {
+  const line = String(text || "").split(/\r?\n/).find((item) => item.trim());
+  return (line || "").trim();
+}
+
+function formatTime(at) {
+  const date = new Date(at);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hour = String(date.getHours()).padStart(2, "0");
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  return `${month}-${day} ${hour}:${minute}`;
+}
+
 function friendlyError(err) {
   const raw = String((err && err.message) || err || "").trim();
-  if (/abort|timeout|\u8d85\u65f6/i.test(raw)) return "\u4f18\u5316\u8d85\u65f6\uff0c\u8bf7\u91cd\u8bd5";
-  if (/No enabled model/i.test(raw)) return "Prompt Optimizer \u5c1a\u672a\u542f\u7528\u6a21\u578b";
-  if (/empty result/i.test(raw)) return "\u4f18\u5316\u7ed3\u679c\u4e3a\u7a7a\uff0c\u8bf7\u68c0\u67e5\u6a21\u578b\u914d\u7f6e";
-  if (/unchanged/i.test(raw)) return "\u4f18\u5316\u7ed3\u679c\u4e0e\u539f\u7a3f\u76f8\u540c\uff0c\u8bf7\u8c03\u6574\u6a21\u5f0f\u6216\u8981\u6c42";
-  if (/409|\u5df2\u6709\u4f18\u5316\u4efb\u52a1|\u8fdb\u884c\u4e2d/i.test(raw)) return "\u5df2\u6709\u4f18\u5316\u4efb\u52a1\u8fdb\u884c\u4e2d\uff0c\u8bf7\u7a0d\u5019";
+  if (/abort|timeout|\u8d85\u65f6/i.test(raw)) return "\u4f18\u5316\u8d85\u65f6\uff0c\u8bf7\u91cd\u8bd5\u6216\u7f29\u77ed\u63d0\u793a\u8bcd";
+  if (/No enabled model/i.test(raw)) return "Prompt Optimizer \u5c1a\u672a\u542f\u7528\u6a21\u578b\uff0c\u8bf7\u5148\u5728\u684c\u9762\u7aef\u300c\u8bbe\u7f6e \u2192 \u6a21\u578b\u7ba1\u7406\u300d\u4e2d\u542f\u7528";
+  if (/empty result/i.test(raw)) return "\u4f18\u5316\u7ed3\u679c\u4e3a\u7a7a\uff0c\u8bf7\u68c0\u67e5\u6a21\u578b\u914d\u7f6e\u540e\u91cd\u8bd5";
+  if (/unchanged/i.test(raw)) return "\u4f18\u5316\u7ed3\u679c\u4e0e\u539f\u7a3f\u76f8\u540c\uff0c\u8bf7\u8c03\u6574\u6a21\u5f0f\u6216\u81ea\u5b9a\u4e49\u8981\u6c42\u540e\u91cd\u8bd5";
+  if (/409|\u5df2\u6709\u4f18\u5316\u4efb\u52a1|\u8fdb\u884c\u4e2d/i.test(raw)) return "\u5df2\u6709\u4f18\u5316\u4efb\u52a1\u8fdb\u884c\u4e2d\uff0c\u8bf7\u7a0d\u5019\u6216\u70b9\u51fb\u53d6\u6d88\u4f18\u5316";
   if (/fetch|network|Failed to fetch|ECONNREFUSED/i.test(raw)) {
-    return "\u65e0\u6cd5\u8fde\u63a5\u672c\u5730\u4f18\u5316\u670d\u52a1\uff0c\u8bf7\u91cd\u542f OpenCode \u684c\u9762\u7aef";
+    return "\u65e0\u6cd5\u8fde\u63a5\u672c\u5730\u4f18\u5316\u670d\u52a1\uff0c\u8bf7\u91cd\u542f OpenCode \u684c\u9762\u7aef\u540e\u91cd\u8bd5";
   }
   return raw || "\u672a\u77e5\u9519\u8bef";
 }
@@ -122,9 +136,11 @@ module.exports = Plugin.define({
     const [quality, setQuality] = createSignal("balanced");
     const [undoStack, setUndoStack] = createSignal([]);
     const [preview, setPreview] = createSignal(true);
+    const [elapsed, setElapsed] = createSignal(0);
 
     let activeController = null;
     let cancelRequested = false;
+    let elapsedTimer = null;
 
     function toast(variant, title, persistent) {
       try {
@@ -242,6 +258,23 @@ module.exports = Plugin.define({
       ].slice(0, 30));
     }
 
+    function startBusyClock() {
+      const started = Date.now();
+      setElapsed(0);
+      if (elapsedTimer) clearInterval(elapsedTimer);
+      elapsedTimer = setInterval(() => {
+        setElapsed(Math.floor((Date.now() - started) / 1000));
+      }, 1000);
+    }
+
+    function stopBusyClock() {
+      if (elapsedTimer) {
+        clearInterval(elapsedTimer);
+        elapsedTimer = null;
+      }
+      setElapsed(0);
+    }
+
     async function cancelOptimize() {
       if (!busy()) return;
       cancelRequested = true;
@@ -259,7 +292,7 @@ module.exports = Plugin.define({
       const target = composer();
       const text = clean(target?.text());
       if (!text) {
-        toast("error", "\u8f93\u5165\u6846\u4e3a\u7a7a");
+        toast("error", "\u8f93\u5165\u6846\u4e3a\u7a7a\uff0c\u8bf7\u5148\u8f93\u5165\u8981\u4f18\u5316\u7684\u63d0\u793a\u8bcd");
         return;
       }
 
@@ -272,6 +305,7 @@ module.exports = Plugin.define({
 
       setBusy(true);
       cancelRequested = false;
+      startBusyClock();
       const pending = toast("loading", send
         ? "\u6b63\u5728\u4f18\u5316\u5e76\u53d1\u9001\u2026"
         : "\u6b63\u5728\u4f18\u5316\u63d0\u793a\u8bcd\u2026", true);
@@ -376,6 +410,7 @@ module.exports = Plugin.define({
       } finally {
         clearTimeout(timer);
         if (activeController === controller) activeController = null;
+        stopBusyClock();
         try { pending.dismiss(); } catch {}
         setBusy(false);
       }
@@ -432,11 +467,22 @@ module.exports = Plugin.define({
         toast("default", "\u6682\u65e0\u5386\u53f2\u8bb0\u5f55");
         return;
       }
-      const options = items.map((item, index) => ({
-        title: `${new Date(item.at).toLocaleString()} \u00b7 ${item.quality}`,
-        description: String(item.original || "").slice(0, 80),
-        value: index,
-      }));
+      const options = items.map((item, index) => {
+        const before = String(item.original || "").length;
+        const after = String(item.optimized || "").length;
+        const mode = MODE_LABEL[item.quality] || item.quality || MODE_LABEL.balanced;
+        return {
+          title: `${formatTime(item.at)} \u00b7 ${mode} \u00b7 ${before}\u2192${after}\u5b57`,
+          description: firstLine(item.original) || "\u65e0\u539f\u7a3f\u9884\u89c8",
+          value: index,
+        };
+      });
+      options.push({
+        title: "\u6e05\u7a7a\u5386\u53f2\u2026",
+        description: "\u5220\u9664\u5168\u90e8\u5386\u53f2\u8bb0\u5f55",
+        value: "__clear__",
+      });
+
       let chosen;
       try {
         chosen = await ctx.dialogs.select({ title: "\u5386\u53f2\u8bb0\u5f55", options });
@@ -444,7 +490,14 @@ module.exports = Plugin.define({
         return;
       }
       if (chosen === undefined) return;
-      const item = items[Number(chosen)];
+      if (chosen === "__clear__") {
+        await clearHistory();
+        return;
+      }
+
+      const index = Number(chosen);
+      if (!Number.isInteger(index) || index < 0 || index >= items.length) return;
+      const item = items[index];
       const target = composer();
       if (!item || !target) return;
 
@@ -566,13 +619,52 @@ module.exports = Plugin.define({
       toast(ok ? "success" : "error", ok ? "\u72b6\u6001\u5df2\u5237\u65b0" : "\u65e0\u6cd5\u8fde\u63a5\u4f18\u5316\u670d\u52a1");
     }
 
+    async function openAdvanced() {
+      const options = [
+        {
+          title: "\u81ea\u5b9a\u4e49\u8981\u6c42\u2026",
+          description: extra() ? firstLine(extra()).slice(0, 60) : "\u672a\u8bbe\u7f6e",
+          value: "extra",
+        },
+        {
+          title: "\u66ff\u6362\u524d\u9884\u89c8",
+          description: preview() ? "\u5f00\u542f" : "\u5173\u95ed",
+          value: "preview",
+        },
+        {
+          title: "\u5237\u65b0\u72b6\u6001",
+          description: "\u4ece\u672c\u5730 Bridge \u91cd\u65b0\u8bfb\u53d6\u8bbe\u7f6e\u3001\u5386\u53f2\u4e0e\u64a4\u9500\u6808",
+          value: "refresh",
+        },
+      ];
+      if (extra()) {
+        options.push({
+          title: "\u6e05\u9664\u81ea\u5b9a\u4e49\u8981\u6c42",
+          description: "\u6062\u590d\u9ed8\u8ba4\u4f18\u5316\u884c\u4e3a",
+          value: "clear-extra",
+        });
+      }
+
+      let chosen;
+      try {
+        chosen = await ctx.dialogs.select({ title: "\u66f4\u591a\u8bbe\u7f6e", options });
+      } catch {
+        return;
+      }
+      if (chosen === undefined) return;
+      if (chosen === "extra") { await editExtra(); return; }
+      if (chosen === "preview") { await togglePreview(); return; }
+      if (chosen === "refresh") { await refreshState(); return; }
+      if (chosen === "clear-extra") { await clearExtra(); }
+    }
+
     ctx.add(ComposerPill, {
       id: "prompt-optimize",
       order: 100,
       show() {
         if (busy()) {
           return {
-            label: "\u53d6\u6d88\u4f18\u5316",
+            label: `\u53d6\u6d88\u4f18\u5316 \u00b7 ${elapsed()}s`,
             icon: "status",
             tone: "warning",
             title: "\u6b63\u5728\u4f18\u5316\u63d0\u793a\u8bcd\uff0c\u70b9\u51fb\u53d6\u6d88",
@@ -592,12 +684,7 @@ module.exports = Plugin.define({
       id: "prompt-features",
       order: 102,
       show() {
-        if (busy()) {
-          return {
-            label: "\u529f\u80fd\u9009\u62e9",
-            title: "\u4f18\u5316\u8fdb\u884c\u4e2d\uff0c\u6682\u4e0d\u53ef\u7528",
-          };
-        }
+        if (busy()) return undefined;
 
         const q = quality();
         const rows = [
@@ -633,15 +720,6 @@ module.exports = Plugin.define({
           },
         ];
 
-        if (extra()) {
-          rows.push({
-            id: "extra-clear",
-            label: "\u6e05\u9664\u81ea\u5b9a\u4e49\u8981\u6c42",
-            detail: "\u5f53\u524d\u5df2\u8bbe\u7f6e",
-            run: () => { void clearExtra(); },
-          });
-        }
-
         rows.push(
           {
             id: "preview",
@@ -650,20 +728,15 @@ module.exports = Plugin.define({
             run: () => { void togglePreview(); },
           },
           {
-            id: "refresh",
-            label: "\u5237\u65b0\u72b6\u6001",
-            run: () => { void refreshState(); },
-          },
-          {
             id: "history",
             label: "\u5386\u53f2\u8bb0\u5f55\u2026",
             detail: String(history().length),
             run: () => { void showHistory(); },
           },
           {
-            id: "clear",
-            label: "\u6e05\u7a7a\u5386\u53f2\u2026",
-            run: () => { void clearHistory(); },
+            id: "advanced",
+            label: "\u66f4\u591a\u8bbe\u7f6e\u2026",
+            run: () => { void openAdvanced(); },
           }
         );
 
@@ -679,16 +752,10 @@ module.exports = Plugin.define({
       id: "prompt-undo",
       order: 101,
       show() {
-        if (busy()) {
-          return {
-            label: "\u64a4\u9500",
-            title: "\u4f18\u5316\u8fdb\u884c\u4e2d\uff0c\u6682\u4e0d\u53ef\u7528",
-            run: () => {},
-          };
-        }
+        if (busy()) return undefined;
         const count = scopedUndo(undoStack(), sessionID()).length;
         return {
-          label: "\u64a4\u9500",
+          label: count ? `\u64a4\u9500\u00b7${count}` : "\u64a4\u9500",
           title: count
             ? `\u64a4\u9500\u4e0a\u6b21\u4f18\u5316\uff08\u8fd8\u53ef\u64a4\u9500 ${count} \u6b65\uff09`
             : "\u6ca1\u6709\u53ef\u64a4\u9500\u7684\u4f18\u5316",
