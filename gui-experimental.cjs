@@ -192,6 +192,9 @@ module.exports = Plugin.define({
       }
     }
     void getState();
+    setInterval(() => {
+      if (!busy()) void getState(0);
+    }, 15000);
 
     async function saveSettings(nextExtra, nextQuality, nextPreview) {
       try {
@@ -460,13 +463,32 @@ module.exports = Plugin.define({
       toast("success", "\u5df2\u6e05\u9664\u81ea\u5b9a\u4e49\u8981\u6c42");
     }
 
-    async function showHistory() {
+    async function showHistory(query) {
       await getState(0);
-      const items = history();
-      if (!items.length) {
+      const allItems = history();
+      if (!allItems.length) {
         toast("default", "\u6682\u65e0\u5386\u53f2\u8bb0\u5f55");
         return;
       }
+
+      const keyword = String(query || "").trim();
+      const q = keyword.toLowerCase();
+      const items = q
+        ? allItems.filter((item) => {
+            const haystack = [
+              item.original,
+              item.optimized,
+              item.quality,
+              new Date(item.at).toLocaleString(),
+            ].join("\n").toLowerCase();
+            return haystack.includes(q);
+          })
+        : allItems;
+      if (!items.length) {
+        toast("default", `\u6ca1\u6709\u5339\u914d\u201c${keyword}\u201d\u7684\u5386\u53f2\u8bb0\u5f55`);
+        return;
+      }
+
       const options = items.map((item, index) => {
         const before = String(item.original || "").length;
         const after = String(item.optimized || "").length;
@@ -476,6 +498,11 @@ module.exports = Plugin.define({
           description: firstLine(item.original) || "\u65e0\u539f\u7a3f\u9884\u89c8",
           value: index,
         };
+      });
+      options.unshift({
+        title: "\u641c\u7d22\u5386\u53f2\u2026",
+        description: keyword ? `\u5f53\u524d\u7b5b\u9009\uff1a${keyword}` : "\u6309\u5173\u952e\u5b57\u7b5b\u9009",
+        value: "__search__",
       });
       options.push({
         title: "\u6e05\u7a7a\u5386\u53f2\u2026",
@@ -490,6 +517,21 @@ module.exports = Plugin.define({
         return;
       }
       if (chosen === undefined) return;
+      if (chosen === "__search__") {
+        let next;
+        try {
+          next = await ctx.dialogs.prompt({
+            title: "\u641c\u7d22\u5386\u53f2\u8bb0\u5f55",
+            placeholder: "\u8f93\u5165\u5173\u952e\u5b57\uff0c\u7559\u7a7a\u663e\u793a\u5168\u90e8",
+            value: keyword,
+          });
+        } catch {
+          return;
+        }
+        if (next === undefined) return;
+        await showHistory(next);
+        return;
+      }
       if (chosen === "__clear__") {
         await clearHistory();
         return;
