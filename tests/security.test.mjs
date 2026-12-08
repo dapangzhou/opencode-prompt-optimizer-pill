@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isAllowedOrigin, isClientAuthorized } from "../lib/security.mjs";
 
-test("isAllowedOrigin allows absent, file, app, and loopback origins", () => {
+test("isAllowedOrigin allows absent, app-scheme, and loopback origins", () => {
   const allowed = [
     undefined,
     null,
@@ -12,6 +12,9 @@ test("isAllowedOrigin allows absent, file, app, and loopback origins", () => {
     "file:///C:/tmp/page.html",
     "app://opencode",
     "app://desktop/index.html",
+    "oc://renderer",
+    "oc://main",
+    "oc-preview://renderer",
     "http://localhost",
     "http://localhost:32123",
     "https://localhost:443",
@@ -34,6 +37,8 @@ test("isAllowedOrigin rejects remote, lookalike, and malformed origins", () => {
     "https://127.0.0.1.evil.example",
     "https://127.0.0.1@evil.example",
     "http://evil.example#http://localhost",
+    "ocx://renderer",
+    "oc-previewx://renderer",
     "ftp://localhost",
     "ws://localhost:32123",
     "javascript:alert(1)",
