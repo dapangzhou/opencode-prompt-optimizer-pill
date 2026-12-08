@@ -128,6 +128,10 @@ function scopedUndo(list, sessionID) {
   );
 }
 
+function compactUI() {
+  return typeof window !== "undefined" && window.innerWidth < 1100;
+}
+
 module.exports = Plugin.define({
   setup(ctx) {
     const [busy, setBusy] = createSignal(false);
@@ -136,6 +140,9 @@ module.exports = Plugin.define({
     const [quality, setQuality] = createSignal("balanced");
     const [undoStack, setUndoStack] = createSignal([]);
     const [preview, setPreview] = createSignal(true);
+    const [sendPreview, setSendPreview] = createSignal(true);
+    const [lastAttempt, setLastAttempt] = createSignal(null);
+    const [lastSuccess, setLastSuccess] = createSignal(null);
     const [elapsed, setElapsed] = createSignal(0);
 
     let activeController = null;
@@ -169,6 +176,7 @@ module.exports = Plugin.define({
       if (typeof state.quality === "string") setQuality(state.quality);
       if (Array.isArray(state.undo)) setUndoStack(state.undo);
       if (typeof state.preview === "boolean") setPreview(state.preview);
+      if (typeof state.sendPreview === "boolean") setSendPreview(state.sendPreview);
     }
 
     async function getState(retries = 4) {
@@ -194,15 +202,21 @@ module.exports = Plugin.define({
     void getState();
     if (globalThis.__poPillPoll) clearInterval(globalThis.__poPillPoll);
     globalThis.__poPillPoll = setInterval(() => {
+      if (document.hidden) return;
       if (!busy()) void getState(0);
     }, 15000);
+    if (globalThis.__poPillVisible) document.removeEventListener("visibilitychange", globalThis.__poPillVisible);
+    globalThis.__poPillVisible = () => {
+      if (!document.hidden) void getState(0);
+    };
+    document.addEventListener("visibilitychange", globalThis.__poPillVisible);
 
     async function saveSettings(nextExtra, nextQuality, nextPreview) {
       try {
         const res = await fetch(`${API}/settings`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ extra: nextExtra, quality: nextQuality, preview: nextPreview }),
+          body: JSON.stringify({ extra: nextExtra, quality: nextQuality, preview: nextPreview, sendPreview: sendPreview() }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         applyState(await res.json());
@@ -290,11 +304,11 @@ module.exports = Plugin.define({
       }
     }
 
-    async function runOptimize(mode, send) {
+    async function runOptimize(mode, send, overrideText) {
       if (busy()) return;
 
       const target = composer();
-      const text = clean(target?.text());
+      const text = clean(overrideText || target?.text());
       if (!text) {
         toast("error", "\u8f93\u5165\u6846\u4e3a\u7a7a\uff0c\u8bf7\u5148\u8f93\u5165\u8981\u4f18\u5316\u7684\u63d0\u793a\u8bcd");
         return;
@@ -339,9 +353,29 @@ module.exports = Plugin.define({
           if (!liveSession || liveSession.id !== sid) {
             throw new Error("\u4f1a\u8bdd\u5df2\u5207\u6362\uff0c\u672a\u53d1\u9001\u4f18\u5316\u7ed3\u679c");
           }
+          if (sendPreview()) {
+            const diff = buildDiff(text, optimized);
+            let confirmed = false;
+            try {
+              confirmed = await ctx.dialogs.confirm({
+                title: "\u53d1\u9001\u524d\u9884\u89c8\uff1a" + text.length + " \u5b57 \u2192 " + optimized.length + " \u5b57\uff0c\u786e\u8ba4\u53d1\u9001\uff1f",
+                description: diff.description,
+                confirm: "\u53d1\u9001",
+                cancel: "\u53d6\u6d88\u53d1\u9001",
+              });
+            } catch {
+              confirmed = false;
+            }
+            if (!confirmed) {
+              toast("default", "\u5df2\u53d6\u6d88\u53d1\u9001");
+              return;
+            }
+          }
           await liveSession.server.client.session.prompt({ sessionID: liveSession.id, text: optimized });
           await pushUndo({ original: text, optimized, at: Date.now() }, sid);
           rememberHistory(text, optimized, mode, data.at);
+          setLastSuccess({ text, mode, at: Date.now() });
+          setLastAttempt(null);
           const live = composer();
           if (live && clean(live.text()) === text) {
             live.setText("");
@@ -394,6 +428,8 @@ module.exports = Plugin.define({
 
           await pushUndo({ original: undoOriginal, optimized, at: Date.now() }, sid);
           rememberHistory(text, optimized, mode, data.at);
+          setLastSuccess({ text, mode, at: Date.now() });
+          setLastAttempt(null);
           live.setText(optimized);
           live.focus();
           const changeText = diff.changed ? `\uff0c\u53d8\u66f4 ${diff.changed} \u884c` : "";
@@ -403,6 +439,9 @@ module.exports = Plugin.define({
           );
         }
       } catch (err) {
+        if (!cancelRequested && !(err && err.name === "AbortError")) {
+          setLastAttempt({ text, mode, send, at: Date.now() });
+        }
         if (cancelRequested) {
           toast("default", "\u5df2\u53d6\u6d88\u4f18\u5316");
         } else if (err && err.name === "AbortError") {
@@ -657,6 +696,19 @@ module.exports = Plugin.define({
         : "\u5df2\u5173\u95ed\u66ff\u6362\u524d\u9884\u89c8");
     }
 
+    async function toggleSendPreview() {
+      const previous = sendPreview();
+      const next = !previous;
+      setSendPreview(next);
+      const saved = await saveSettings(extra(), quality(), preview());
+      if (!saved) {
+        setSendPreview(previous);
+        toast("error", "\u5207\u6362\u53d1\u9001\u9884\u89c8\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5");
+        return;
+      }
+      toast("default", next ? "\u5df2\u5f00\u542f\u53d1\u9001\u524d\u9884\u89c8" : "\u5df2\u5173\u95ed\u53d1\u9001\u524d\u9884\u89c8");
+    }
+
     async function refreshState() {
       const ok = await getState(0);
       toast(ok ? "success" : "error", ok ? "\u72b6\u6001\u5df2\u5237\u65b0" : "\u65e0\u6cd5\u8fde\u63a5\u4f18\u5316\u670d\u52a1");
@@ -674,6 +726,21 @@ module.exports = Plugin.define({
           description: preview() ? "\u5f00\u542f" : "\u5173\u95ed",
           value: "preview",
         },
+        {
+          title: "\u53d1\u9001\u524d\u9884\u89c8",
+          description: sendPreview() ? "\u5f00\u542f" : "\u5173\u95ed",
+          value: "send-preview",
+        },
+        ...(lastAttempt() ? [{
+          title: "\u91cd\u8bd5\u4e0a\u6b21\u4f18\u5316",
+          description: lastAttempt().mode + " \u00b7 " + lastAttempt().text.length + " \u5b57",
+          value: "retry",
+        }] : []),
+        ...(lastSuccess() ? [{
+          title: "\u91cd\u65b0\u751f\u6210\u4e0a\u6b21\u7ed3\u679c",
+          description: lastSuccess().mode + " \u00b7 \u539f\u7a3f " + lastSuccess().text.length + " \u5b57",
+          value: "regenerate",
+        }] : []),
         {
           title: "\u5237\u65b0\u72b6\u6001",
           description: "\u4ece\u672c\u5730 Bridge \u91cd\u65b0\u8bfb\u53d6\u8bbe\u7f6e\u3001\u5386\u53f2\u4e0e\u64a4\u9500\u6808",
@@ -697,6 +764,17 @@ module.exports = Plugin.define({
       if (chosen === undefined) return;
       if (chosen === "extra") { await editExtra(); return; }
       if (chosen === "preview") { await togglePreview(); return; }
+      if (chosen === "send-preview") { await toggleSendPreview(); return; }
+      if (chosen === "retry") {
+        const item = lastAttempt();
+        if (item) await runOptimize(item.mode, item.send, item.text);
+        return;
+      }
+      if (chosen === "regenerate") {
+        const item = lastSuccess();
+        if (item) await runOptimize(item.mode, false, item.text);
+        return;
+      }
       if (chosen === "refresh") { await refreshState(); return; }
       if (chosen === "clear-extra") { await clearExtra(); }
     }
@@ -707,7 +785,7 @@ module.exports = Plugin.define({
       show() {
         if (busy()) {
           return {
-            label: `\u53d6\u6d88\u4f18\u5316 \u00b7 ${elapsed()}s`,
+            label: compactUI() ? `\u53d6\u6d88\u00b7${elapsed()}s` : `\u53d6\u6d88\u4f18\u5316 \u00b7 ${elapsed()}s`,
             icon: "status",
             tone: "warning",
             title: "\u6b63\u5728\u4f18\u5316\u63d0\u793a\u8bcd\uff0c\u70b9\u51fb\u53d6\u6d88",
@@ -715,7 +793,7 @@ module.exports = Plugin.define({
           };
         }
         return {
-          label: "\u63d0\u793a\u8bcd\u4f18\u5316",
+          label: compactUI() ? "\u4f18\u5316" : "\u63d0\u793a\u8bcd\u4f18\u5316",
           icon: "status",
           title: "\u63d0\u793a\u8bcd\u4f18\u5316\uff1a\u6309\u5f53\u524d\u6a21\u5f0f\u4f18\u5316\u8f93\u5165\u6846\u4e2d\u7684\u63d0\u793a\u8bcd",
           run: () => { void runOptimize(quality(), false); },
@@ -784,7 +862,7 @@ module.exports = Plugin.define({
         );
 
         return {
-          label: "\u529f\u80fd\u9009\u62e9\u00b7" + (MODE_LABEL[q] || MODE_LABEL.balanced),
+          label: (compactUI() ? "\u529f\u80fd\u00b7" : "\u529f\u80fd\u9009\u62e9\u00b7") + (MODE_LABEL[q] || MODE_LABEL.balanced),
           title: "\u529f\u80fd\u9009\u62e9",
           rows,
         };

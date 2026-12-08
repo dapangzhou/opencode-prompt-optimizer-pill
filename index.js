@@ -110,6 +110,7 @@ function readState() {
         ? parsed.quality
         : "balanced",
       preview: typeof parsed.preview === "boolean" ? parsed.preview : true,
+      sendPreview: typeof parsed.sendPreview === "boolean" ? parsed.sendPreview : true,
       history: Array.isArray(parsed.history)
         ? parsed.history
             .filter(
@@ -121,7 +122,7 @@ function readState() {
       undo: cleanUndo(parsed.undo),
     };
   } catch {
-    return { extra: "", quality: "balanced", preview: true, history: [], undo: [] };
+    return { extra: "", quality: "balanced", preview: true, sendPreview: true, history: [], undo: [] };
   }
 }
 
@@ -131,6 +132,9 @@ function writeState(state) {
     const temp = `${STATE}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(state, null, 2), "utf8");
     fs.renameSync(temp, STATE);
+    if (process.platform !== "win32") {
+      try { fs.chmodSync(STATE, 0o600); } catch {}
+    }
   } catch (err) {
     console.error("[prompt-optimizer-pill] cannot write state:", err && err.message);
   }
@@ -453,6 +457,7 @@ async function startBridge() {
         if (typeof body.extra === "string") state.extra = body.extra.trim();
         if (["concise", "balanced", "detailed"].includes(body.quality)) state.quality = body.quality;
         if (typeof body.preview === "boolean") state.preview = body.preview;
+        if (typeof body.sendPreview === "boolean") state.sendPreview = body.sendPreview;
         writeState(state);
         sendJson(res, 200, state);
         return;
