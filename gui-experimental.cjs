@@ -192,7 +192,8 @@ module.exports = Plugin.define({
       }
     }
     void getState();
-    setInterval(() => {
+    if (globalThis.__poPillPoll) clearInterval(globalThis.__poPillPoll);
+    globalThis.__poPillPoll = setInterval(() => {
       if (!busy()) void getState(0);
     }, 15000);
 
