@@ -18,6 +18,9 @@
     ".": "./index.js",
     "./gui-experimental": "./gui-experimental.cjs"
   },
+  "scripts": {
+    "test": "node scripts/check.mjs && node --test tests/*.test.mjs"
+  },
   "files": [
     "index.js",
     "gui-experimental.cjs",

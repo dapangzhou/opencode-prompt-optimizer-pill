@@ -6,6 +6,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
+import { isAllowedOrigin, isClientAuthorized } from "./lib/security.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_VERSION = 3;
@@ -180,7 +181,7 @@ function sendJson(res, status, value) {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
     "access-control-allow-origin": "*",
-    "access-control-allow-headers": "content-type",
+    "access-control-allow-headers": "content-type,x-po-pill-client",
     "access-control-allow-methods": "GET,POST,OPTIONS",
   });
   res.end(body);
@@ -364,7 +365,7 @@ async function startBridge() {
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
         "access-control-allow-origin": "*",
-        "access-control-allow-headers": "content-type",
+        "access-control-allow-headers": "content-type,x-po-pill-client",
         "access-control-allow-methods": "GET,POST,OPTIONS",
         "access-control-max-age": "86400",
       });
@@ -378,6 +379,17 @@ async function startBridge() {
     } catch {
       sendJson(res, 400, { error: "bad url" });
       return;
+    }
+
+    if (url.pathname !== "/health") {
+      if (!isAllowedOrigin(req.headers.origin)) {
+        sendJson(res, 403, { error: "origin not allowed" });
+        return;
+      }
+      if (!isClientAuthorized(req.headers)) {
+        sendJson(res, 401, { error: "missing or invalid client header" });
+        return;
+      }
     }
 
     try {

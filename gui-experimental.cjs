@@ -5,6 +5,14 @@ const API = "http://127.0.0.1:32123";
 const OPTIMIZE_TIMEOUT_MS = 200000;
 const MAX_UNDO = 10;
 
+const PO_CLIENT_HEADER = "1";
+const nativeFetch = globalThis.fetch.bind(globalThis);
+async function poFetch(input, init = {}) {
+  const headers = new Headers(init.headers || {});
+  headers.set("x-po-pill-client", PO_CLIENT_HEADER);
+  return nativeFetch(input, { ...init, headers });
+}
+
 const MODE_LABEL = {
   concise: "\u7b80\u6d01",
   balanced: "\u5e73\u8861",
@@ -183,7 +191,7 @@ module.exports = Plugin.define({
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 4000);
       try {
-        const res = await fetch(`${API}/state`, {
+        const res = await poFetch(`${API}/state`, {
           cache: "no-store",
           signal: controller.signal,
         });
@@ -213,7 +221,7 @@ module.exports = Plugin.define({
 
     async function saveSettings(nextExtra, nextQuality, nextPreview) {
       try {
-        const res = await fetch(`${API}/settings`, {
+        const res = await poFetch(`${API}/settings`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ extra: nextExtra, quality: nextQuality, preview: nextPreview, sendPreview: sendPreview() }),
@@ -235,7 +243,7 @@ module.exports = Plugin.define({
       };
       setUndoStack((prev) => trimUndo([...prev, full]));
       try {
-        const res = await fetch(`${API}/undo/push`, {
+        const res = await poFetch(`${API}/undo/push`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(full),
@@ -251,7 +259,7 @@ module.exports = Plugin.define({
 
     async function popUndo(sid) {
       try {
-        const res = await fetch(`${API}/undo/pop`, {
+        const res = await poFetch(`${API}/undo/pop`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ sessionID: sid }),
@@ -298,7 +306,7 @@ module.exports = Plugin.define({
       cancelRequested = true;
       try { activeController?.abort(); } catch {}
       try {
-        await fetch(`${API}/optimize/cancel`, { method: "POST" });
+        await poFetch(`${API}/optimize/cancel`, { method: "POST" });
       } catch {
         // The request abort already cancels the local view.
       }
@@ -331,7 +339,7 @@ module.exports = Plugin.define({
       activeController = controller;
       const timer = setTimeout(() => controller.abort(), OPTIMIZE_TIMEOUT_MS);
       try {
-        const res = await fetch(`${API}/optimize`, {
+        const res = await poFetch(`${API}/optimize`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ text, quality: mode, extra: extra(), sessionID: sid }),
@@ -610,7 +618,7 @@ module.exports = Plugin.define({
       }
       if (!confirmed) return;
       try {
-        const res = await fetch(`${API}/history/clear`, { method: "POST" });
+        const res = await poFetch(`${API}/history/clear`, { method: "POST" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const state = await res.json();
         setHistory(Array.isArray(state.history) ? state.history : []);
